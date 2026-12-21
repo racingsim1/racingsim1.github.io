@@ -2196,10 +2196,10 @@ function render3D(mode) {
     px = c.x - Math.cos(camYaw) * dist; py = c.y - Math.sin(camYaw) * dist;
     camH = 34; hy = narrow ? H * 0.13 : H * 0.42; fov = 62 * Math.PI / 180; roll = 0; cut = dist - 25;
   } else {
+    // onboard: eyes just above the driver's helmet, looking over the nose
     camYaw += angDiff(c.h, camYaw) * 0.5;
-    const dist = 22;
-    px = c.x - Math.cos(camYaw) * dist; py = c.y - Math.sin(camYaw) * dist;
-    camH = 20 + bumpY; hy = H * 0.47;
+    px = c.x + Math.cos(c.h) * 2; py = c.y + Math.sin(c.h) * 2;
+    camH = 17 + bumpY * 0.4; hy = H * 0.5;
     fov = (76 + SETTINGS.fov + 24 * sfr + (deployNow ? 10 : 0)) * Math.PI / 180;
     roll = clamp(lastVr / 800, -0.07, 0.07) + (Math.random() - 0.5) * 0.004 * sfr * (zone === 'road' ? 1 : 4);
   }
@@ -2502,10 +2502,13 @@ function render3D(mode) {
       continue;
     }
     if (it.flame) {
+      if (it.f < NEAR + 2) continue;           // behind or at the camera (onboard view)
       const k = focal / it.f, X = cx0 + it.s * k, Y = hy + (camH - 6) * k;
       ctx.globalCompositeOperation = 'lighter';
       for (const fl of flames) {
-        const r0 = (3 + 5 * fl.s) * k * (1 - fl.life / fl.max * 0.5), g2 = ctx.createRadialGradient(X, Y, 0, X, Y, r0);
+        const r0 = (3 + 5 * fl.s) * k * (1 - fl.life / fl.max * 0.5);
+        if (!(r0 > 0.5)) continue;
+        const g2 = ctx.createRadialGradient(X, Y, 0, X, Y, r0);
         g2.addColorStop(0, 'rgba(200,230,255,.95)'); g2.addColorStop(0.35, 'rgba(255,170,60,.8)'); g2.addColorStop(1, 'rgba(255,90,30,0)');
         ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(X, Y, r0, 0, 6.283); ctx.fill();
       }
