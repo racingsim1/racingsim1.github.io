@@ -87,6 +87,7 @@ body.garage #menuBtn,body.garage .tb{display:none}
 <div class="tb">
   <button id="sound" class="torn" type="button">SOUND: ON</button>
   <button id="view" class="torn" type="button">CAM: CHASE</button>
+  <button id="lineBtn" class="torn" type="button" style="display:none">LINE: OFF</button>
   <button id="setBtn" class="torn" type="button">SETTINGS</button>
 </div>
 <div id="touch">
@@ -113,7 +114,7 @@ body.garage #menuBtn,body.garage .tb{display:none}
     <div class="paper torn">
       <b>STEER</b> arrows / A D, or the joystick on touch screens (push up for gas, down to brake) &nbsp; <b>GAS</b> up / W &nbsp; <b>BRAKE</b> down / S<br>
       <b>DEPLOY BOOST</b> space or shift &nbsp; <b>RESTART</b> R &nbsp; <b>PAUSE AND SETTINGS</b> Esc or P<br>
-      <b>CAMERA</b> V (chase / onboard / top) &nbsp; <b>MUTE</b> M<br>
+      <b>CAMERA</b> V (chase / onboard / top) &nbsp; <b>MUTE</b> M &nbsp; <b>RACING LINE</b> L (random circuits)<br>
       <b>QUALIFYING</b> Three laps: one from a standing start, then two flying laps. Your best lap counts, and tyre wear carries over. Brake late, hit the apex, get on the gas early. Downforce gives more grip at speed, so a slow corner is the hard part.<br>
       <b>BOOST</b> A limited energy store. Spend it on the straights. Braking recharges it.<br>
       <b>TYRES</b> Sliding, kerbs and grass wear them and cost grip. Clean laps are fast laps.<br>
@@ -217,7 +218,7 @@ body.garage #menuBtn,body.garage .tb{display:none}
 (() => {
 'use strict';
 /* ---------- settings (saved in this browser) ---------- */
-const SETTINGS_DEFAULT = { steerSens: 1, steerSpeed: 1, deadzone: 0.1, fov: 0, shake: true, vol: 0.8, engineVol: 1, radio: 'chatter', quality: 'high' };
+const SETTINGS_DEFAULT = { steerSens: 1, steerSpeed: 1, deadzone: 0.1, fov: 0, shake: true, vol: 0.8, engineVol: 1, radio: 'chatter', quality: 'high', line: false };
 let SETTINGS = (() => {
   let o = {};
   try { o = JSON.parse(window.localStorage.getItem('apexrun_settings') || '{}') || {}; } catch (e) { o = {}; }
@@ -870,6 +871,7 @@ function secKey(seed) { return 'apexrun_sec_' + seed; }
 
 function startStage(seed, daily) {
   stage = genStage(seed); isDaily = daily; setSun(stage.sunA);
+  document.getElementById('lineBtn').style.display = daily ? 'none' : '';
   const p = stage.pts[N - 8];
   car = { x: p.x, y: p.y, h: p.h, vx: 0, vy: 0 };
   prevIdx = N - 8; prog = -8; t = 0; steer = 0; readyT = 0; goAt = 4.2 + Math.random() * 1.1; lastLap = null;
@@ -1266,7 +1268,17 @@ function loadGhosts(seed, daily) {
   ghosts = [];
   const loc = store(true, localGhostKey(seed));
   if (loc) { try { const o = JSON.parse(loc); const d = decodeGhost(o.g); if (d) setGhost('pb', d, 'YOUR PB', o.t); } catch (e) { /* ignore */ } }
-  if (!daily || !NET.db) return;
+  if (!daily) return;
+  const rival = NET.rivalId || defaultRival(seed);
+  if (rival && String(rival).startsWith('f:')) {
+    const d = fieldGhost(seed, rival), row = fieldRows(seed).find(x => x.id === rival);
+    if (d && row) {
+      setGhost('rival', d, row.nick.toUpperCase(), row.t);
+      const g = ghosts.find(x => x.kind === 'rival');
+      if (g) g.tint = teamOf(row.team).p.map(v => Math.min(255, v * 0.7 + 90));
+    }
+  }
+  if (!NET.db) return;
   if (NET.uid) {
     fetchGhost(NET.uid, seed).then(o => {
       if (!o || stage.seed !== seed) return;
@@ -1274,8 +1286,7 @@ function loadGhosts(seed, daily) {
       if (d && (!cur || o.t < cur.t)) setGhost('pb', d, 'YOUR PB', o.t);
     }).catch(() => {});
   }
-  const rival = NET.rivalId || (NET.board.find(r => r.id !== NET.uid) || {}).id;
-  if (rival) {
+  if (rival && !String(rival).startsWith('f:')) {
     fetchGhost(rival, seed).then(async o => {
       if (!o || stage.seed !== seed) return;
       const d = decodeGhost(o.g);
@@ -1301,7 +1312,7 @@ async function fetchGhost(id, seed) {
 }
 function cleanNick(s) { return String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16); }
 async function driverName(id) {
-  const row = NET.board.find(r => r.id === id);
+  const row = boardRows().find(r => r.id === id);
   if (row && row.nick) return row.nick;
   if (id === NET.uid && NET.nick) return NET.nick;
   try { const ps = NET.user ? await NET.user.profiles([id]) : {}; const n = ps && ps[id] && ps[id].name; if (n) return n; } catch (e) { /* ignore */ }
@@ -1470,39 +1481,146 @@ function renderDriver() {
   if (gb) gb.style.display = NET.status === 'online' && NET.anon ? '' : 'none';
   nameEl.disabled = NET.status !== 'online'; edit.style.display = NET.status === 'online' ? '' : 'none';
 }
+/* ---------- seeded field: a regular roster that fills each day's leaderboard ----------
+   These drivers are generated in the browser from the day's circuit. They are never written to the database. */
+const FIELD_N = 114;
+const F_FIRST = ['Luca', 'Mateo', 'Kai', 'Oliver', 'Noah', 'Leo', 'Felix', 'Hugo', 'Max', 'Theo', 'Elias', 'Jonas', 'Rafael', 'Diego', 'Marco', 'Sami',
+  'Arjun', 'Ravi', 'Kenji', 'Haruto', 'Yuki', 'Min-jun', 'Ji-ho', 'Wei', 'Tomas', 'Pablo', 'Ivan', 'Erik', 'Lars', 'Finn', 'Emil', 'Anton', 'Dario', 'Nico',
+  'Bruno', 'Alex', 'Sam', 'Jordan', 'Riley', 'Ethan', 'Lucas', 'Liam', 'Mason', 'Omar', 'Karim', 'Yusuf', 'Andre', 'Joao', 'Sofia', 'Emma', 'Mia', 'Lena',
+  'Clara', 'Ines', 'Ana', 'Nina', 'Zoe', 'Aria', 'Maya', 'Sara', 'Elena', 'Hana', 'Priya', 'Ava', 'Chloe', 'Isla', 'Freya', 'Marta', 'Julia', 'Tyler'];
+const F_LAST = ['Rossi', 'Moreau', 'Becker', 'Novak', 'Silva', 'Costa', 'Jansen', 'Lindqvist', 'Kowalski', 'Haddad', 'Okafor', 'Tanaka', 'Sato', 'Kim',
+  'Park', 'Chen', 'Wong', 'Patel', 'Sharma', 'Garcia', 'Lopez', 'Romero', 'Fischer', 'Weber', 'Muller', 'Dubois', 'Laurent', 'Bianchi', 'Ricci', 'Ferreira',
+  'Santos', 'Nielsen', 'Berg', 'Virtanen', 'Horvat', 'Petrov', 'Ivanov', 'Murphy', 'Walsh', 'Hughes', 'Clarke', 'Bennett', 'Reid', 'Fraser', 'Morales',
+  'Vargas', 'Castillo', 'Nakamura', 'Ito', 'Ali', 'Khan', 'Rahman', 'Mendes', 'Duarte', 'Varga', 'Kaya', 'Yilmaz', 'Shah', 'Brooks', 'Hayes'];
+const F_TAGS = ['latebraker', 'apexhunter', 'kerbkisser', 'slipstream', 'fullsend', 'boxboxbox', 'purplesector', 'pitwall', 'redmist', 'hotlapper',
+  'dirtyair', 'lockup', 'sendit', 'P1orbust', 'trailbrake', 'dryline', 'undercut', 'quali_king', 'gridwalker', 'flatout', 'turn1hero', 'oversteer',
+  'drs_open', 'fastestlap', 'sector3', 'tyrewhisper', 'nolift', 'outlap', 'chequered', 'bluflag'];
+let _roster = null;
+function fieldRoster() {
+  if (_roster) return _roster;
+  const r = mulberry32(0x7ace1e);
+  const pick = a => a[Math.floor(r() * a.length)];
+  const used = new Set(); _roster = [];
+  for (let k = 0; k < FIELD_N; k++) {
+    let nick = '';
+    for (let tries = 0; tries < 20 && (!nick || used.has(nick)); tries++) {
+      const u = r();
+      if (u < 0.3) nick = pick(F_TAGS) + (r() < 0.6 ? Math.floor(r() * 99 + 1) : '');
+      else if (u < 0.55) nick = pick(F_FIRST)[0] + '. ' + pick(F_LAST);
+      else if (u < 0.75) nick = pick(F_FIRST) + ' ' + pick(F_LAST)[0] + '.';
+      else nick = pick(F_FIRST) + pick(F_LAST);
+      nick = nick.slice(0, 16);
+    }
+    used.add(nick);
+    _roster.push({ id: 'f:' + k, nick, cc: r() < 0.85 ? COUNTRIES[Math.floor(r() * COUNTRIES.length)][0] : '',
+      team: TEAMS[Math.floor(r() * TEAMS.length)].id, num: r() < 0.8 ? Math.floor(r() * 99) + 1 : 0,
+      skill: 0.06 + 0.5 * Math.pow(r(), 1.4), wob: 3 + r() * 9, ph: r() * 6.28 });
+  }
+  return _roster;
+}
+// the ideal flying lap on a smooth racing line, from the car's own grip, power and braking limits
+const _fieldRef = {};
+function fieldRef(seed) {
+  if (_fieldRef[seed]) return _fieldRef[seed];
+  const st = (stage && stage.seed === seed) ? stage : genStage(seed, true), P = st.pts, tr = st.tr;
+  const sm = (a, w) => { const o = new Float64Array(N); let acc = 0; for (let k = -w; k <= w; k++) acc += a[(k + N) % N];
+    for (let i = 0; i < N; i++) { o[i] = acc / (2 * w + 1); acc += a[(i + w + 1) % N] - a[(i - w + N) % N]; } return o; };
+  const k0 = new Float64Array(N);
+  for (let i = 0; i < N; i++) { const a = P[i], b = P[(i + 1) % N]; k0[i] = angDiff(b.h, a.h) / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)); }
+  const off = sm(sm(k0, 30).map(k => clamp(k * 90, -1, 1) * HW * 0.6), 40);
+  const lx = new Float64Array(N), ly = new Float64Array(N), lh = new Float64Array(N), ds = new Float64Array(N), kk = new Float64Array(N);
+  for (let i = 0; i < N; i++) { const p = P[i]; lx[i] = p.x - Math.sin(p.h) * off[i]; ly[i] = p.y + Math.cos(p.h) * off[i]; }
+  for (let i = 0; i < N; i++) { const j = (i + 1) % N; lh[i] = Math.atan2(ly[j] - ly[i], lx[j] - lx[i]); ds[i] = Math.max(0.5, Math.hypot(lx[j] - lx[i], ly[j] - ly[i])); }
+  for (let i = 0; i < N; i++) kk[i] = Math.abs(angDiff(lh[(i + 1) % N], lh[i])) / ds[i];
+  const ks = sm(kk, 6), v = new Float64Array(N);
+  // fastest speed where the car's yaw-rate limits (from step()) can still follow the line's curvature
+  const yawMax = (sp, g) => { const aero = 1 + 0.85 * sp / MAXV; return Math.min(760 * g * aero / Math.max(sp, 60), 0.2 * 15 * g * aero, 3.6 * (1 - 0.4 * sp / MAXV)); };
+  for (let i = 0; i < N; i++) {
+    const k = Math.max(ks[i], 1e-7), g = tr[i] * 0.97;
+    if (yawMax(MAXV, g) >= MAXV * k) { v[i] = MAXV; continue; }
+    let lo = 10, hi = MAXV;
+    for (let it = 0; it < 30; it++) { const m = (lo + hi) / 2; if (yawMax(m, g) >= m * k) lo = m; else hi = m; }
+    v[i] = lo;
+  }
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = N - 1; i >= 0; i--) { const j = (i + 1) % N, dec = 760 + 420 * v[j] / MAXV; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * dec * ds[i])); }
+    for (let i = 0; i < N; i++) { const j = (i + 1) % N, vv = Math.max(v[i], 30), acc = 600 * (1 - Math.pow(vv / MAXV, 1.7)) - 0.1 * vv; v[j] = Math.min(v[j], vv + Math.max(0, acc) * ds[i] / vv); }
+  }
+  const tc = new Float64Array(N + 1);
+  for (let i = 0; i < N; i++) tc[i + 1] = tc[i] + 1000 * ds[i] / Math.max(20, (v[i] + v[(i + 1) % N]) / 2);
+  return (_fieldRef[seed] = { lx, ly, lh, tc, v, T: tc[N] });
+}
+const _field = {};
+function fieldRows(seed) {
+  if (_field[seed]) return _field[seed];
+  const ref = fieldRef(seed), r = mulberry32((seed * 2654435761) >>> 0);
+  return (_field[seed] = fieldRoster().map(d => {
+    const slow = d.skill + (r() - 0.35) * 0.035;
+    return { id: d.id, nick: d.nick, cc: d.cc, team: d.team, num: d.num, t: Math.floor(ref.T * (1 + slow)), slow, seeded: true };
+  }));
+}
+function fieldGhost(seed, id) {
+  const row = fieldRows(seed).find(x => x.id === id), d = fieldRoster().find(x => x.id === id);
+  if (!row || !d) return null;
+  const ref = fieldRef(seed), sc = 1 + row.slow, n = Math.floor(ref.T * sc / GHOST_DT) + 1;
+  const xs = new Float32Array(n), ys = new Float32Array(n), hs = new Float32Array(n), ps = new Float32Array(n);
+  let i = 0;
+  for (let q = 0; q < n; q++) {
+    const tt = Math.min(q * GHOST_DT / sc, ref.T - 0.001);
+    while (i < N - 1 && ref.tc[i + 1] < tt) i++;
+    const u = (tt - ref.tc[i]) / Math.max(1e-6, ref.tc[i + 1] - ref.tc[i]), j = (i + 1) % N;
+    const w = Math.sin((i + u) / N * 6.283 * 7 + d.ph) * d.wob, h = ref.lh[i];
+    xs[q] = ref.lx[i] + (ref.lx[j] - ref.lx[i]) * u - Math.sin(h) * w;
+    ys[q] = ref.ly[i] + (ref.ly[j] - ref.ly[i]) * u + Math.cos(h) * w;
+    hs[q] = h + angDiff(ref.lh[j], h) * u; ps[q] = i + u;
+  }
+  return { n, xs, ys, hs, ps };
+}
+// everyone on today's board: real posted laps, the seeded field, and your local best when offline
+function boardRows(seed) {
+  seed = seed || NET.boardSeed || todaySeed();
+  const rows = (NET.boardSeed === seed ? NET.board : []).slice();
+  const me = NET.uid || 'me';
+  if (!rows.some(r => r.id === me)) {
+    const b = Number(store(true, bestKey(seed)));
+    if (b > 0) rows.push({ id: me, t: b, nick: NET.nick, cc: GARAGE.cc, team: GARAGE.team, num: GARAGE.num });
+  }
+  return rows.concat(fieldRows(seed)).sort((a, b) => a.t - b.t);
+}
+function meId() { return NET.uid || 'me'; }
+function defaultRival(seed) {
+  const rows = boardRows(seed), i = rows.findIndex(r => r.id === meId());
+  if (i > 0) return rows[i - 1].id;
+  if (i === 0) return rows[1] && rows[1].id;
+  return rows[Math.floor(rows.length * 0.55)].id;
+}
 async function renderBoard() {
   const tb = document.getElementById('boardTable'), sub = document.getElementById('boardSub');
   if (!tb) return;
-  sub.textContent = 'DAILY CIRCUIT: ' + genStage(todaySeed(), true).name.toUpperCase() + (NET.board.length ? '  \u00b7  ' + NET.board.length + ' DRIVERS' : '');
+  const seed = todaySeed(), rows = boardRows(seed), me = meId();
+  sub.textContent = 'DAILY CIRCUIT: ' + genStage(seed, true).name.toUpperCase() + '  \u00b7  ' + rows.length + ' DRIVERS';
   tb.textContent = '';
-  if (!NET.db) {
-    const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4;
-    td.textContent = NET.kind === 'sb' ? (NET.status === 'connecting' ? 'Loading the leaderboard...' : 'Could not reach the leaderboard.') : 'Could not reach the leaderboard.'; tr.appendChild(td); tb.appendChild(tr); return;
-  }
-  if (!NET.board.length) {
-    const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4;
-    td.textContent = 'No laps posted today yet. Set the first time.'; tr.appendChild(td); tb.appendChild(tr); return;
-  }
   let ps = {};
-  try { ps = NET.user ? await NET.user.profiles(NET.board.map(r => r.id)) : {}; } catch (e) { ps = {}; }
+  const realIds = rows.filter(r => !r.seeded && r.id !== 'me').map(r => r.id);
+  try { ps = NET.user && realIds.length ? await NET.user.profiles(realIds) : {}; } catch (e) { ps = {}; }
   tb.textContent = '';
-  const lead = NET.board[0].t;
+  const lead = rows[0].t;
   const hr = document.createElement('tr');
   for (const h of ['#', 'Driver', 'Lap', 'Ghost']) { const th = document.createElement('th'); th.textContent = h; hr.appendChild(th); }
   tb.appendChild(hr);
-  const rival = NET.rivalId || (NET.board.find(r => r.id !== NET.uid) || {}).id;
-  NET.board.forEach((r, i) => {
+  const rival = NET.rivalId || defaultRival(seed);
+  rows.forEach((r, i) => {
     const tr = document.createElement('tr');
-    if (r.id === NET.uid) tr.style.background = 'rgba(225,6,0,.22)';
-    const nm = r.nick || (ps[r.id] && ps[r.id].name) || 'Driver ' + String(r.id).slice(-4);
-    const cells = [String(i + 1), (flag(r.cc) ? flag(r.cc) + ' ' : '') + nm + (r.num ? ' #' + r.num : '') + (r.id === NET.uid ? ' (you)' : ''), fmt(r.t) + (i ? '  +' + ((r.t - lead) / 1000).toFixed(3) : '')];
+    if (r.id === me) tr.style.background = 'rgba(225,6,0,.22)';
+    const nm = r.nick || (ps[r.id] && ps[r.id].name) || (r.id === me ? 'You' : 'Driver ' + String(r.id).slice(-4));
+    const cells = [String(i + 1), (flag(r.cc) ? flag(r.cc) + ' ' : '') + nm + (r.num ? ' #' + r.num : '') + (r.id === me ? ' (you)' : ''), fmt(r.t) + (i ? '  +' + ((r.t - lead) / 1000).toFixed(3) : '')];
     cells.forEach((c, ci) => {
       const td = document.createElement('td'); td.textContent = c;
       if (ci === 1 && r.team) { const tm = teamOf(r.team); td.style.borderLeft = '6px solid rgb(' + tm.p.join(',') + ')'; td.title = tm.name; }
       tr.appendChild(td);
     });
     const td = document.createElement('td');
-    if (r.id !== NET.uid) {
+    if (r.id !== me) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'gbtn' + (r.id === rival ? ' on' : '');
       b.textContent = r.id === rival ? 'RACING' : 'RACE';
       b.addEventListener('click', () => { NET.rivalId = r.id; renderBoard(); });
@@ -1514,9 +1632,10 @@ async function renderBoard() {
 function renderRank() {
   const el = document.getElementById('doneRank');
   if (!el) return;
-  if (!isDaily || !NET.db) { el.textContent = NET.db ? '' : 'Offline: this lap was not posted.'; return; }
-  const i = NET.board.findIndex(r => r.id === NET.uid);
-  let s = i >= 0 ? 'DAILY RANK #' + (i + 1) + ' OF ' + NET.board.length : '';
+  if (!isDaily) { el.textContent = ''; return; }
+  const rows = boardRows(todaySeed()), i = rows.findIndex(r => r.id === meId());
+  let s = i >= 0 ? 'DAILY RANK #' + (i + 1) + ' OF ' + rows.length : '';
+  if (!NET.db) s += (s ? '  \u00b7  ' : '') + 'Offline: this lap was not posted.';
   if (NET.lastPost === 'failed') s += (s ? '  \u00b7  ' : '') + 'Could not post this lap. Try again later.';
   if (NET.status === 'viewonly') s += (s ? '  \u00b7  ' : '') + 'View-only: this lap was not posted.';
   el.textContent = s;
@@ -2159,7 +2278,7 @@ const NEAR = 10, FAR = 3200;
 const FOG = [244, 236, 230];
 const mkf = () => new Float32Array(N);
 const Af = mkf(), As = mkf(), Bf = mkf(), Bs = mkf(), Cf = mkf(), Cs = mkf(), Df = mkf(), Ds = mkf();
-const stepA = new Uint8Array(N), Kf = mkf(), Ks = mkf(), Lf = mkf(), Ls = mkf(), midF = mkf(), Of = mkf(), Os = mkf(), Qf = mkf(), Qs = mkf();
+const LINE_COL = new Int8Array(N), stepA = new Uint8Array(N), Kf = mkf(), Ks = mkf(), Lf = mkf(), Ls = mkf(), midF = mkf(), Of = mkf(), Os = mkf(), Qf = mkf(), Qs = mkf();
 
 function fog(rgb, f, mul) {
   const k = Math.pow(clamp((f - 220) / 2600, 0, 1), 1.05) * 0.94, m = mul || 1;
@@ -2301,6 +2420,36 @@ function render3D(mode) {
     ctx.closePath(); ctx.fill(); ctx.stroke();
   }
   const gravelRGB = [240, 234, 222], runoffRGB = [196, 214, 172], redRGB = [214, 64, 48], whiteRGB = [240, 236, 228];
+  // optimal racing line (random circuits): green = accelerate, yellow = lift, red = brake now.
+  // Each piece is drawn with its stretch of road, so nearer scenery covers it correctly.
+  let lineRef = null;
+  if (SETTINGS.line && !isDaily && mode !== 'orbit' && (state === 'race' || state === 'ready')) {
+    lineRef = fieldRef(st.seed); LINE_COL.fill(-1);
+    const sp = Math.hypot(c.vx, c.vy), dec = 760 + 420 * sfr;
+    let run = 0;
+    for (let q = -6; q < 300; q++) {
+      const i = (prevIdx + q + N) % N, j = (i + 1) % N;
+      if (q > 0) run += Math.hypot(lineRef.lx[j] - lineRef.lx[i], lineRef.ly[j] - lineRef.ly[i]);
+      // fastest speed the car could carry now and still slow to this point's target in time
+      const reach = Math.sqrt(lineRef.v[i] * lineRef.v[i] + 2 * dec * run);
+      LINE_COL[i] = sp > reach ? 0 : sp > reach * 0.9 ? 1 : 2;
+    }
+  }
+  const LINE_RGB = ['226,40,30', '242,190,40', '40,200,90'];
+  const drawLinePiece = (i0, i1) => {
+    ctx.lineCap = 'butt';
+    for (let i = i0; i !== i1; i = (i + 1) % N) {
+      if (LINE_COL[i] < 0) continue;
+      const j = (i + 1) % N, R = lineRef;
+      const ax = R.lx[i] - px, ay = R.ly[i] - py, bx = R.lx[j] - px, by = R.ly[j] - py;
+      const af = ax * cyw + ay * syw, bf = bx * cyw + by * syw;
+      if (af < NEAR || bf < NEAR || af > 2600) continue;
+      const ka = focal / af, kb = focal / bf;
+      ctx.strokeStyle = 'rgba(' + LINE_RGB[LINE_COL[i]] + ',' + (0.85 * clamp(1 - af / 2800, 0.2, 1)).toFixed(2) + ')';
+      ctx.lineWidth = clamp(9 * ka, 1, 26);
+      ctx.beginPath(); ctx.moveTo(cx0 + (-ax * syw + ay * cyw) * ka, hy + camH * ka); ctx.lineTo(cx0 + (-bx * syw + by * cyw) * kb, hy + camH * kb); ctx.stroke();
+    }
+  };
   for (const i of vis) {
     const j = (i + stepA[i]) % N, f = midF[i];
     // run-off between road and barrier
@@ -2361,6 +2510,7 @@ function render3D(mode) {
       const g0 = Af[j] + (Bf[j] - Af[j]) * 0.2, t0 = As[j] + (Bs[j] - As[j]) * 0.2, g1 = Af[j] + (Bf[j] - Af[j]) * 0.8, t1 = As[j] + (Bs[j] - As[j]) * 0.8;
       poly([[f0, s0, 0.4], [f0 + (g0 - f0) * 0.08, s0 + (t0 - s0) * 0.08, 0.4], [f1 + (g1 - f1) * 0.08, s1 + (t1 - s1) * 0.08, 0.4], [f1, s1, 0.4]], fog([240, 236, 228], f));
     }
+    if (lineRef) drawLinePiece(i, j);
   }
 
   // start gantry with five lights; drawn later in depth order with the scenery
@@ -2987,6 +3137,10 @@ function toggleView() {
   if (car) { camX = car.x; camY = car.y; camYaw = car.h; }
 }
 sndBtn.addEventListener('click', () => { initAudio(); toggleMute(); });
+const lineBtn = document.getElementById('lineBtn');
+function toggleLine() { SETTINGS.line = !SETTINGS.line; saveSettings(); setText(lineBtn, 'LINE: ' + (SETTINGS.line ? 'ON' : 'OFF')); }
+lineBtn.addEventListener('click', toggleLine);
+setText(lineBtn, 'LINE: ' + (SETTINGS.line ? 'ON' : 'OFF'));
 document.getElementById('setBtn').addEventListener('click', openSettings);
 document.getElementById('btnSettings').addEventListener('click', openSettings);
 document.getElementById('setBack').addEventListener('click', closeSettings);
@@ -3003,6 +3157,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'p' && (state === 'race' || state === 'ready')) openSettings();
   else if (k === 'm') toggleMute();
   else if (k === 'v') toggleView();
+  else if (k === 'l' && stage && !isDaily) toggleLine();
   else if (k === 'Enter' && (state === 'done' || state === 'crashed')) retry();
 });
 window.addEventListener('keyup', e => {

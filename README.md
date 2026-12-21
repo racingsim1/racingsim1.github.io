@@ -24,6 +24,7 @@ python3 -m http.server 8000
 | Pause and settings | Esc or P | SETTINGS button |
 | Camera (chase, onboard, top-down) | V | CAM button |
 | Mute | M | SOUND button |
+| Racing line (random circuits) | L | LINE button |
 
 ## Features
 
@@ -34,6 +35,10 @@ python3 -m http.server 8000
 - **Crashes:** hit a wall hard and the run ends. Wheels and wings come off depending on what hits first.
 - **Effects:** sparks, wingtip vortex trails, brake glow, exhaust flames, team radio with subtitles, crowd noise, and a different engine note for each team.
 - **Settings:** steering sensitivity and speed, joystick dead zone, field of view, volume, radio mode and graphics quality.
+
+## Seeded drivers
+
+The daily leaderboard always includes 114 seeded drivers so the board never looks empty. Their lap times and ghosts are generated in the browser from each day's circuit, using the car's own physics limits. They are never written to the database. See `fieldRoster()` in `index.html`.
 
 ## Online features
 
