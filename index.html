@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Apex Run</title>
-<meta name="claude:search" content="Apex Run is an open-wheel circuit racing game that runs in the browser. You drive a best-of-three qualifying session of a daily circuit generated from the date, brake late, hit the apex, and deploy a limited energy boost on the straights. Sector times show purple, green or yellow and turn into a shareable emoji row. Low-poly chase camera, red and white kerbs, pine trees, torn paper menu and HUD in the style of daily rally racing games. Similar to casual daily-lap racing games.">
+<title>Raceline</title>
+<meta name="claude:search" content="Raceline is an open-wheel circuit racing game that runs in the browser. You drive a best-of-three qualifying session of a daily circuit generated from the date, brake late, hit the apex, and deploy a limited energy boost on the straights. Sector times show purple, green or yellow and turn into a shareable emoji row. Low-poly chase camera, red and white kerbs, pine trees, torn paper menu and HUD in the style of daily rally racing games. Similar to casual daily-lap racing games.">
 <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,700;1,900&family=Roboto+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0d0d14;--panel:rgba(22,22,32,.92);--panel2:#20202c;--line:rgba(255,255,255,.08);--red:#e10600;--ink:#fff;--dim:#9a9aae;--gold:#ffc24a}
@@ -98,7 +98,7 @@ body.garage #menuBtn,body.garage .tb{display:none}
 
 <div class="ov" id="menu">
   <div class="wrap">
-    <h1 class="logo">APEX RUN<small>.GP</small></h1>
+    <h1 class="logo">RACELINE<small>.GP</small></h1>
     <div class="daily torn" id="stageName"></div>
     <button class="b p torn" id="btnDaily" type="button"><span>QUALIFY TODAY</span><span>&#8250;</span></button>
     <button class="b torn" id="btnRandom" type="button">RANDOM CIRCUIT</button>
@@ -107,7 +107,7 @@ body.garage #menuBtn,body.garage .tb{display:none}
     <button class="b c torn" id="btnStand" type="button">MY STANDINGS</button>
     <button class="b c torn" id="btnSettings" type="button">SETTINGS</button>
     <div class="paper torn" id="driverCard">
-      <b>DRIVER</b> <input id="drvName" maxlength="16" spellcheck="false" aria-label="Driver name"> <button id="drvEdit" type="button" class="gbtn">SAVE NAME</button>
+      <b>DRIVER</b> <input id="drvName" maxlength="16" placeholder="Type your name" spellcheck="false" aria-label="Driver name"> <button id="drvEdit" type="button" class="gbtn">SAVE NAME</button>
       <div id="drvStatus"></div>
     </div>
     <div class="paper torn">
@@ -1115,7 +1115,7 @@ function finishSession() {
   const infoEl = document.getElementById('doneInfo');
   infoEl.style.whiteSpace = 'pre-line'; infoEl.textContent = info;
   const dd = new Date();
-  shareStr = 'APEX RUN ' + (dd.getUTCMonth() + 1) + '/' + dd.getUTCDate() + ' ' + stage.name + '\nBest of ' + LAPS + ': ' + fmt(best.t) + '\n' +
+  shareStr = 'RACELINE ' + (dd.getUTCMonth() + 1) + '/' + dd.getUTCDate() + ' ' + stage.name + '\nBest of ' + LAPS + ': ' + fmt(best.t) + '\n' +
     laps.map((l, i) => l.cols.map(cl => EMOJI[cl]).join('') + (i === bi ? ' \u23f1' : '')).join('\n');
   document.getElementById('shareText').textContent = shareStr;
   setText(document.getElementById('btnCopy'), 'COPY RESULT');
@@ -1217,7 +1217,7 @@ function closeGarage() {
 // The publishable key is meant to be public. Never put the secret or service_role key here.
 const SB_URL = 'https://relkepaalqqdutadandl.supabase.co';
 const SB_KEY = 'sb_publishable_EBsBsbaSQMtVEpfSbbif3A_QX-8a6K1';
-const SB_GOOGLE = false;   // set to true after the Google provider is configured in Supabase
+const SB_GOOGLE = true;    // needs the Google provider configured in Supabase
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const NET = { kind: IN_CLAUDE ? 'claude' : 'sb', anon: true, poll: null, db: null, user: null, uid: null, me: null, meLoaded: false, nick: '', profName: '', canWrite: null,
   board: [], boardSeed: null, unsub: null, rivalId: null, status: 'connecting', lastPost: '' };
@@ -1342,10 +1342,16 @@ async function initSupabase() {
 }
 async function signInGoogle() {
   if (NET.kind !== 'sb' || !NET.db) return;
+  NET.authErr = '';
   const opts = { provider: 'google', options: { redirectTo: location.origin + location.pathname } };
-  // keep the guest's laps by linking Google to the guest account; needs "manual linking" on in Supabase
-  const r = NET.anon ? await NET.db.auth.linkIdentity(opts) : { error: true };
-  if (r.error) await NET.db.auth.signInWithOAuth(opts);
+  try {
+    // keep the guest's laps by linking Google to the guest account; needs "manual linking" on in Supabase
+    const r = NET.anon ? await NET.db.auth.linkIdentity(opts) : { error: true };
+    if (r.error) { const r2 = await NET.db.auth.signInWithOAuth(opts); if (r2.error) throw r2.error; }
+  } catch (e) {
+    NET.authErr = 'Google sign-in is not available right now. You can still race with a name.';
+    renderDriver();
+  }
 }
 async function initNet() {
   if (!IN_CLAUDE) { initSupabase(); return; }
@@ -1440,25 +1446,26 @@ async function saveNick(v) {
 function renderDriver() {
   const nameEl = document.getElementById('drvName'), st = document.getElementById('drvStatus'), edit = document.getElementById('drvEdit');
   if (!nameEl) return;
-  const shown = NET.nick || NET.profName || (NET.uid ? 'Driver ' + String(NET.uid).slice(-4) : 'Guest');
+  const shown = NET.nick || NET.profName || '';
   if (document.activeElement !== nameEl) nameEl.value = shown;
   const msg = {
     connecting: 'Connecting to the leaderboard...',
-    online: NET.kind === 'sb'
-      ? (NET.anon ? 'Racing as a guest on this browser. Daily laps post to the leaderboard.' : 'Signed in with Google. Daily laps post to the leaderboard.')
-      : 'Signed in with your Claude account. Daily laps post to the leaderboard.',
-    viewonly: 'Signed in, but this page is view-only for you. Ask the owner to share it with you as a Contributor to post times.',
-    offline: NET.kind === 'sb'
-      ? 'Offline. Could not reach the leaderboard. Your own ghost still works here.'
-      : 'Offline. Open this page signed in to claude.ai to post times and race other drivers. Your own ghost still works here.'
+    online: NET.kind === 'sb' && !NET.anon
+      ? 'Signed in with Google. Your times follow you to any device.'
+      : NET.kind === 'sb' && SB_GOOGLE
+        ? 'Type a name to race, or sign in with Google to keep your times on any device.'
+        : 'Type a name to show on the leaderboard. Daily laps post automatically.',
+    viewonly: 'You can view the leaderboard, but posting times is turned off for you here.',
+    offline: 'Offline. Could not reach the leaderboard. Your own ghost still works here.'
   }[NET.status];
-  st.textContent = msg;
+  st.textContent = NET.authErr || msg;
   let gb = document.getElementById('drvGoogle');
   if (!gb && SB_GOOGLE && NET.kind === 'sb') {
     gb = document.createElement('button'); gb.id = 'drvGoogle'; gb.type = 'button'; gb.className = 'gbtn';
-    gb.textContent = 'SIGN IN WITH GOOGLE'; gb.style.marginLeft = '6px';
+    gb.textContent = 'OR SIGN IN WITH GOOGLE';
+    gb.style.cssText = 'display:block;margin:10px 0 0;background:#f4f4f6;color:#111';
     gb.addEventListener('click', signInGoogle);
-    edit.parentNode.insertBefore(gb, edit.nextSibling);
+    st.parentNode.insertBefore(gb, st);
   }
   if (gb) gb.style.display = NET.status === 'online' && NET.anon ? '' : 'none';
   nameEl.disabled = NET.status !== 'online'; edit.style.display = NET.status === 'online' ? '' : 'none';
@@ -1470,7 +1477,7 @@ async function renderBoard() {
   tb.textContent = '';
   if (!NET.db) {
     const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4;
-    td.textContent = NET.kind === 'sb' ? (NET.status === 'connecting' ? 'Loading the leaderboard...' : 'Could not reach the leaderboard.') : 'The leaderboard needs this page open while signed in to claude.ai.'; tr.appendChild(td); tb.appendChild(tr); return;
+    td.textContent = NET.kind === 'sb' ? (NET.status === 'connecting' ? 'Loading the leaderboard...' : 'Could not reach the leaderboard.') : 'Could not reach the leaderboard.'; tr.appendChild(td); tb.appendChild(tr); return;
   }
   if (!NET.board.length) {
     const tr = document.createElement('tr'), td = document.createElement('td'); td.colSpan = 4;
@@ -1507,7 +1514,7 @@ async function renderBoard() {
 function renderRank() {
   const el = document.getElementById('doneRank');
   if (!el) return;
-  if (!isDaily || !NET.db) { el.textContent = NET.db ? '' : (NET.kind === 'sb' ? 'Offline: this lap was not posted.' : 'Sign in to claude.ai to post this lap to the daily leaderboard.'); return; }
+  if (!isDaily || !NET.db) { el.textContent = NET.db ? '' : 'Offline: this lap was not posted.'; return; }
   const i = NET.board.findIndex(r => r.id === NET.uid);
   let s = i >= 0 ? 'DAILY RANK #' + (i + 1) + ' OF ' + NET.board.length : '';
   if (NET.lastPost === 'failed') s += (s ? '  \u00b7  ' : '') + 'Could not post this lap. Try again later.';

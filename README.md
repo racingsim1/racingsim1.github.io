@@ -1,4 +1,4 @@
-# Apex Run
+# Raceline
 
 A daily F1-style qualifying game that runs in the browser. Everyone gets the same new circuit every day at midnight UTC. You get three laps, and your best one counts.
 
