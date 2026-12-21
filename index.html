@@ -2363,13 +2363,14 @@ function render3D(mode) {
     }
   }
 
-  // start gantry with five lights
-  {
+  // start gantry with five lights; drawn later in depth order with the scenery
+  let gantryF = null;
+  const drawGantry = () => {
     const toCam = (x, y) => { const dx = x - px, dy = y - py; return [dx * cyw + dy * syw, -dx * syw + dy * cyw]; };
     const L = toCam(E.slx[0], E.sly[0]), R = toCam(E.srx[0], E.sry[0]);
     const ph = 74, tk = 7;
     const fm = (L[0] + R[0]) / 2;
-    if (fm > NEAR + 4 && fm < FAR && fm > cut) {
+    {
       for (const P of [L, R]) {
         for (let q = 0; q < 8; q++) poly([[P[0], P[1] - 4, q * ph / 8], [P[0], P[1] + 4, q * ph / 8], [P[0], P[1] + 4, (q + 1) * ph / 8], [P[0], P[1] - 4, (q + 1) * ph / 8]], fog(q % 2 ? whiteRGB : redRGB, P[0]));
       }
@@ -2389,6 +2390,10 @@ function render3D(mode) {
         if (q < lit) { ctx.fillStyle = 'rgba(255,80,60,.3)'; ctx.beginPath(); ctx.arc(X, Y, 6.5 * kk, 0, 6.283); ctx.fill(); }
       }
     }
+  };
+  {
+    const dx = (E.slx[0] + E.srx[0]) / 2 - px, dy = (E.sly[0] + E.sry[0]) / 2 - py, fm = dx * cyw + dy * syw;
+    if (fm > NEAR + 4 && fm < FAR && fm > cut) gantryF = fm;
   }
 
   ctx.lineCap = 'butt';
@@ -2456,9 +2461,11 @@ function render3D(mode) {
       items.push({ flame: true, f: ddx * cyw + ddy * syw - 0.5, s: -ddx * syw + ddy * cyw });
     }
   }
+  if (gantryF != null) items.push({ gantry: true, f: gantryF });
   const P = { px, py, cyw, syw, focal, hy, camH, cx0, lamp: brakeNow || harvestBlink() };
   items.sort((a, b) => b.f - a.f);
   for (const it of items) {
+    if (it.gantry) { drawGantry(); continue; }
     if (it.car) { drawCar3D(P); continue; }
     if (it.ghost) { drawGhost(P, it.ghost, it.pose); continue; }
     if (it.part) { drawFaces(partFaces(it.part), Object.assign({}, P, { gloss: HQ() })); continue; }
@@ -2669,7 +2676,7 @@ function hud(spd) {
   const cw = 252, chh = 118, cxx = W / 2 - cw / 2;
   paper(cxx, 6, cw, chh, '#efede6', 11);
   ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = 'italic 900 20px ' + DISPLAY;
-  ctx.fillText('A  P  E  X    R  U  N', W / 2, 26);
+  ctx.fillText('R  A  C  E  L  I  N  E', W / 2, 26);
   paper(W / 2 + 90, 15, 32, 16, '#e0362a', 5);
   ctx.fillStyle = '#fff'; ctx.font = '700 10px ' + DISPLAY; ctx.fillText('.GP', W / 2 + 105, 24);
   ctx.fillStyle = '#fff'; ctx.font = '700 34px ' + MONO; ctx.fillText(fmt(state === 'ready' ? 0 : t), W / 2, 66);
